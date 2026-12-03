@@ -7,6 +7,7 @@ using BrightSmileDEntal.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using static BrightSmileDEntal.Services.AppointmentSchedulingPolicy;
 
 namespace BrightSmileDEntal.Controllers
 {
@@ -19,17 +20,6 @@ namespace BrightSmileDEntal.Controllers
     public class AppointmentsController : ControllerBase
     {
         private readonly ApplicationDbContext _context;
-
-        private const int AppointmentDurationMinutes = 30;
-
-        private static readonly TimeSpan OpeningTime =
-            new(9, 0, 0);
-
-        private static readonly TimeSpan ClosingTime =
-            new(17, 0, 0);
-
-        private static readonly TimeSpan SouthAfricaUtcOffset =
-            TimeSpan.FromHours(2);
 
         /// <summary>
         /// Initializes the appointment controller.
@@ -57,65 +47,6 @@ namespace BrightSmileDEntal.Controllers
         private bool IsAdmin =>
             User.IsInRole(UserRoles.Admin);
 
-
-        private static bool IsValidDate(DateTime date)
-        {
-            return date.Kind == DateTimeKind.Utc
-                && date > DateTime.UtcNow
-                && date <= DateTime.UtcNow.AddYears(2);
-        }
-
-        private static bool IsWithinOperatingHours(
-            DateTime appointmentDate)
-        {
-            if (appointmentDate.Kind != DateTimeKind.Utc)
-                return false;
-
-            // South Africa uses UTC+02:00 year-round.
-            var southAfricanTime =
-                appointmentDate.Add(SouthAfricaUtcOffset);
-
-            // Monday to Friday only.
-            if (southAfricanTime.DayOfWeek ==
-                    DayOfWeek.Saturday ||
-                southAfricanTime.DayOfWeek ==
-                    DayOfWeek.Sunday)
-            {
-                return false;
-            }
-
-            // Only :00 and :30 appointment starts.
-            if (southAfricanTime.Minute != 0 &&
-                southAfricanTime.Minute != 30)
-            {
-                return false;
-            }
-
-            // No extra seconds or fractional seconds.
-            if (southAfricanTime.Second != 0 ||
-                southAfricanTime.Ticks %
-                    TimeSpan.TicksPerSecond != 0)
-            {
-                return false;
-            }
-
-            var appointmentStart =
-                southAfricanTime.TimeOfDay;
-
-            var appointmentEnd =
-                appointmentStart.Add(
-                    TimeSpan.FromMinutes(
-                        AppointmentDurationMinutes));
-
-            return appointmentStart >= OpeningTime &&
-                   appointmentEnd <= ClosingTime;
-        }
-
-        private static bool IsActive(string status)
-        {
-            return status == "Pending"
-                || status == "Confirmed";
-        }
 
 
         // The transaction-scoped lock prevents concurrent bookings for the same dentist.

@@ -1,0 +1,19 @@
+# BrightSmile technical debt review — 2026-12-03
+
+Targeted static review: backend master a9b220f7970ba57a56b38bc8b60730a598c8570f, frontend main 4e09cd376716f2946d4750a0ae87cb23d5a5f6df. Not a full security audit. No production changes.
+
+| ID | Priority | Evidence | Remediation / acceptance |
+|---|---|---|---|
+| BS-01 | High | AppointmentsController.cs is 885 lines; scheduling rules, EF queries, authorization, mapping and HTTP concerns coexist; AppointmentService.cs is empty | Extract pure scheduling policy first (implemented in this branch). Then move booking operations into an application service while preserving transaction and authorization boundaries. Add unit tests for date/time, booking conflicts, status transitions. |
+| BS-02 | High | Frontend auth.service.ts stores JWT in localStorage (lines 207–238) | Evaluate in-memory access token + secure HttpOnly refresh cookie, CSP and CSRF controls; define session lifetime/revocation; test login, reload, expiry and logout. Storage is a risk under XSS, not evidence of exploitation. |
+| BS-03 | High | Program.cs configures JWT but does not configure ASP.NET rate limiting or global ProblemDetails/exception middleware | Add rate limits for login/register/password reset, safe error responses and structured logging; verify reverse proxy configuration and external limits before deploying. |
+| BS-04 | High | Public recruiter demo roles; real patient/dentist operations must not share real data with anonymous demo users | Verify deployment contains synthetic data only; test demo mutation permissions, abuse controls and isolation. Open verification. |
+| BS-05 | Medium | Frontend tree contains tracked node_modules at repository root; empty core/services/user.service.ts | Remove tracked generated dependencies in a separate hygiene PR and confirm .gitignore + clean npm ci. Remove unused placeholders only after checking references. |
+| BS-06 | Medium | Frontend login/register/dashboard each have large SCSS files; auth.service.ts 545 lines | Audit exact duplicated rules before extracting shared styles, split token/session logic when tests exist. Visual regression checks required. |
+| BS-07 | High | No backend test project observed in repository tree | Add test project and CI coverage for authorization, password resets, concurrency and appointment workflow. Confirm CI actually runs tests, not only build. |
+| BS-08 | Medium | AuthController has local catch/response blocks; Program.cs lacks centralized error middleware | Standardize error payloads without exposing internal exception text; test 400/401/403/409/500 and frontend messages. |
+| BS-09 | Medium | Services/ProfileService.cs, ServiceService.cs, UserService.cs and AppointmentService.cs are tiny placeholders | Remove or implement deliberately; do not introduce repositories/services solely for architectural appearance. |
+
+Strengths: JWT issuer/audience/signature/lifetime validation; development-only seeding; BCrypt password handling and hashed expiring reset tokens; EF email unique index; appointment transactions and PostgreSQL advisory locking; frontend interceptor only sends bearer to configured API and avoids old 401 clearing a newer session. Preserve these.
+
+Merge gates: backend build, appointment workflow tests (including concurrency and authorization), public demo smoke tests. Pure policy extraction preserves existing rules; no build or tests executed locally for this review. Frontend findings remain open.
