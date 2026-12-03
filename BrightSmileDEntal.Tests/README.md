@@ -37,3 +37,7 @@ Three additional integration scenarios cover atomic concurrent reset consumption
 ## Reporting performance tests
 
 Two additional integration cases validate the new appointment-date index after applying migrations and preserve report totals, South African calendar-day boundaries and administrator authorization. Total: 34 cases (21 unit, 13 integration). Query-plan and timing benchmarks with representative data remain outstanding.
+
+## Health probe regression tests
+
+Three integration cases cover anonymous healthy liveness/readiness, database-unavailable readiness returning 503 while liveness remains healthy, and an internal HTTP liveness probe without redirection. Total: 37 cases (21 unit, 16 integration). The failure scenario overrides only the derived host with a loopback unreachable database connection; the shared PostgreSQL container remains intact.

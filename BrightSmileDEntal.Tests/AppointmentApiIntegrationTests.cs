@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Text.Json;
 using Npgsql;
 using Xunit;
@@ -435,6 +436,54 @@ public class AppointmentApiIntegrationTests(PostgreSqlFixture fixture) : IClassF
         var found = await fixture.Db(db => db.Database.SqlQueryRaw<int>(
             "SELECT count(*)::int AS \"Value\" FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'IX_Appointments_AppointmentDate'").SingleAsync());
         Assert.Equal(1, found);
+    }
+
+    [Fact]
+    public async Task HealthEndpoints_ReturnHealthyWithoutAuthentication()
+    {
+        using var client = fixture.Client();
+        foreach (var path in new[] { "/health/live", "/health/ready" })
+        {
+            using var response = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("Healthy", await response.Content.ReadAsStringAsync());
+            Assert.True(response.Headers.CacheControl?.NoStore == true);
+        }
+    }
+
+    [Fact]
+    public async Task HealthEndpoints_DatabaseUnavailableOnlyFailsReadiness()
+    {
+        // Override only this derived host with an unreachable loopback test database.
+        // Never stop the shared test container or contact a remote database.
+        using var app = fixture.App.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<ApplicationDbContext>();
+            services.AddScoped(_ => new ApplicationDbContext(
+                new DbContextOptionsBuilder<ApplicationDbContext>()
+                    .UseNpgsql("Host=127.0.0.1;Port=1;Database=brightsmile_test;Username=test_runner;Password=unused;Timeout=1;Command Timeout=1;Pooling=false")
+                    .Options));
+        }));
+        using var client = app.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false
+        });
+        using var live = await client.GetAsync("/health/live");
+        using var ready = await client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
+        Assert.Equal("Unhealthy", await ready.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task HealthProbe_AcceptsInternalHttpWithoutRedirect()
+    {
+        using var client = fixture.App.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("http://localhost"), AllowAutoRedirect = false
+        });
+        using var response = await client.GetAsync("/health/live");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     private static async Task AssertError(HttpResponseMessage response, string code)

@@ -210,3 +210,11 @@ The specific rollback controls, backup schedules and recovery targets have not b
 - [Requirements](REQUIREMENTS.md)
 - [Security](SECURITY.md)
 - [Backend README](../README.md)
+
+## Release health checks and deployment gates (December 2026)
+
+The review branch adds anonymous GET /health/live (process only) and GET /health/ready (PostgreSQL connectivity). Responses contain only Healthy/Unhealthy, with default no-cache headers and HTTP 503 for failed readiness. The database check has a five-second cooperative cancellation timeout; liveness does not access the database. These probes do not validate pending migrations, user authorization, SMTP or business workflows. Only /health paths bypass application HTTPS redirection for Render's internal HTTP probe; continue using HTTPS publicly.
+
+Render configuration observed before release: BrightSmile tracks master, uses the root Dockerfile, deploys on new commits, and has no HTTP health check path or PR preview. StockFlow tracks main and deploys after checks pass. The existing BrightSmile service is unchanged. Before merging, in Render service Settings > Build & Deploy set Auto-Deploy to After CI Checks Pass. Apply the reviewed appointment-date index migration only after verifying backup and target database. After deploying and verifying GET /health/ready returns 200, set the service's Health Check Path to /health/ready. Do not configure the new path before the endpoint is live. Review startup logs and use the previous known-good deployment if a release fails. Do not enable Development or automatic production migrations as a workaround.
+
+The service settings connector cannot update auto-deploy or health path; use the Render dashboard. Verify proxy-aware rate-limit behavior and preview API/CORS and desktop/mobile regression before production merge. No production settings or migration changes were made by this commit.

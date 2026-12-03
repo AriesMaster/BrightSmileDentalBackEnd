@@ -45,3 +45,7 @@ ReportsController already performs a bounded date-range query using AsNoTracking
 ## Repository hygiene (eighth commit)
 
 Removed three empty, unreferenced service placeholders (ProfileService, ServiceService, UserService); AppointmentService remains implemented. Corrected obsolete reset-token storage comment in User.cs. BS-09 addressed for these placeholders; substantive service decomposition remains tracked under BS-01. BS-05 frontend generated files addressed in frontend draft PR #13, pending CI and Netlify preview. No production changes.
+
+## Deployment hardening (ninth commit)
+
+Added ASP.NET Core liveness/readiness health endpoints and three PostgreSQL HTTP regression cases. Liveness has no DB dependency, readiness checks database connectivity with cooperative timeout and returns generic status. Documented deployment settings and safe ordering for the manual CI gate, production index migration and readiness path. Render settings remain unchanged because connector does not expose these service updates. Backend previews remain disabled; browser/API smoke tests, rate-limit proxy behavior and production migration remain release gates. New CI pending.

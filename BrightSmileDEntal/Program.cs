@@ -1,6 +1,8 @@
 
 using BrightSmileDEntal.Data;
 using BrightSmileDEntal.Errors;
+using BrightSmileDEntal.Health;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using BrightSmileDEntal.Security;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
@@ -45,6 +47,9 @@ if (string.IsNullOrWhiteSpace(connectionString))
 
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseNpgsql(connectionString));
+
+builder.Services.AddHealthChecks()
+    .AddCheck<DatabaseReadinessCheck>("database", tags: ["ready"], timeout: TimeSpan.FromSeconds(5));
 
 builder.Services.AddScoped<JwtService>();
 builder.Services.AddScoped<AppointmentService>();
@@ -219,7 +224,9 @@ if (documentationEnabled)
     });
 }
 
-app.UseHttpsRedirection();
+// Render probes the container over HTTP; only the non-sensitive health paths bypass redirect.
+app.UseWhen(context => !context.Request.Path.StartsWithSegments("/health"),
+    branch => branch.UseHttpsRedirection());
 
 app.Use(async (context, next) =>
 {
@@ -253,6 +260,16 @@ app.UseStatusCodePages(async context =>
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = _ => false
+}).AllowAnonymous().ExcludeFromDescription();
+
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready")
+}).AllowAnonymous().ExcludeFromDescription();
 
 app.MapControllers();
 
