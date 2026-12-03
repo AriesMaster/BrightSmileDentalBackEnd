@@ -1,5 +1,6 @@
 
 using BrightSmileDEntal.Data;
+using BrightSmileDEntal.Errors;
 using BrightSmileDEntal.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -10,7 +11,9 @@ using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers();
+builder.Services.AddControllers(options => options.Filters.Add<ApiProblemMetadataFilter>());
+builder.Services.AddExceptionHandler<ApiExceptionHandler>();
+builder.Services.AddProblemDetails();
 
 // Configure PostgreSQL persistence through Entity Framework Core.
 var connectionString = builder.Configuration
@@ -201,6 +204,15 @@ if (documentationEnabled)
 app.UseHttpsRedirection();
 
 app.UseCors("AllowAngularApp");
+
+// Keep CORS headers on error responses; preserve existing non-empty error bodies.
+app.UseExceptionHandler();
+app.UseStatusCodePages(async context =>
+{
+    var http = context.HttpContext;
+    if (http.Request.Path.StartsWithSegments("/api"))
+        await ApiErrors.WriteAsync(http, http.Response.StatusCode, http.RequestAborted);
+});
 
 // Authenticate requests before evaluating endpoint authorization policies.
 app.UseAuthentication();

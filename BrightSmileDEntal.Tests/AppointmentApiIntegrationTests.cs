@@ -9,9 +9,11 @@ using BrightSmileDEntal.DTOs.Appointment;
 using BrightSmileDEntal.Models;
 using BrightSmileDEntal.Services;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json;
 using Npgsql;
 using Xunit;
 
@@ -227,4 +229,77 @@ public class AppointmentApiIntegrationTests(PostgreSqlFixture fixture) : IClassF
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/Auth/login", new { user.Email, Password = OldPassword })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/Auth/login", new { user.Email, Password = NewPassword })).StatusCode);
     }
+    [Fact]
+    public async Task ErrorResponses_PreserveAuthenticationHeadersAndReturnTraceMetadata()
+    {
+        var data = await Seed();
+        using var anonymous = fixture.Client();
+        using var patient = fixture.Client(data.Patient);
+        using var unauthenticated = await anonymous.GetAsync(Route);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        Assert.Contains(unauthenticated.Headers.WwwAuthenticate, h => h.Scheme == "Bearer");
+        await AssertError(unauthenticated, "UNAUTHENTICATED");
+        using var forbidden = await patient.GetAsync(Route);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        await AssertError(forbidden, "FORBIDDEN");
+        using var missing = await anonymous.GetAsync("/api/nonexistent-error-test-route");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        await AssertError(missing, "NOT_FOUND");
+    }
+
+    [Fact]
+    public async Task ValidationErrors_RetainFieldErrorsAndTraceMetadata()
+    {
+        var data = await Seed();
+        using var patient = fixture.Client(data.Patient);
+        using var response = await patient.PostAsJsonAsync(Route, new { DoctorId = 0, ServiceId = 0 });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var payload = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("INVALID_REQUEST", payload.GetProperty("code").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(payload.GetProperty("traceId").GetString()));
+        Assert.True(payload.GetProperty("errors").TryGetProperty("DoctorId", out _));
+        Assert.True(payload.GetProperty("errors").TryGetProperty("ServiceId", out _));
+        Assert.False(payload.TryGetProperty("message", out _));
+    }
+
+    [Fact]
+    public async Task UnexpectedError_ReturnsSafeMessageAndPreservesCors()
+    {
+        // Register the throwing controller only in the derived test host.
+        using var app = fixture.App.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddControllers().AddApplicationPart(typeof(TestFailureController).Assembly)));
+        using var client = app.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false
+        });
+        client.DefaultRequestHeaders.Add("Origin", "https://brightsmiledentalfrontend.netlify.app");
+        using var response = await client.GetAsync("/api/test-failure");
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Contains("https://brightsmiledentalfrontend.netlify.app",
+            response.Headers.GetValues("Access-Control-Allow-Origin"));
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(TestFailureController.InternalMarker, body);
+        Assert.DoesNotContain("InvalidOperationException", body);
+        await AssertError(response, "INTERNAL_ERROR");
+    }
+
+    private static async Task AssertError(HttpResponseMessage response, string code)
+    {
+        var payload = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal((int)response.StatusCode, payload.GetProperty("status").GetInt32());
+        Assert.Equal(code, payload.GetProperty("code").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(payload.GetProperty("message").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(payload.GetProperty("traceId").GetString()));
+    }
+
+}
+
+[ApiController]
+[Route("api/test-failure")]
+public sealed class TestFailureController : ControllerBase
+{
+    internal const string InternalMarker = "test-internal-exception-detail";
+
+    [HttpGet]
+    public IActionResult Fail() => throw new InvalidOperationException(InternalMarker);
 }

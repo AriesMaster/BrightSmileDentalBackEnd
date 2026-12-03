@@ -25,3 +25,7 @@ dotnet test BrightSmileDEntal.slnx --configuration Release
 ```
 
 The test fixture refuses non-loopback or differently named databases. It applies migrations and adds uniquely named synthetic records; local test data is retained. Never point the tests at production. Coverage includes overlapping booking requests, rejected reschedule persistence, role/ownership checks, confirm/cancel/rebook lifecycle, expired and single-use reset tokens plus old/new password login. SMTP delivery and forced mid-transaction failure are not covered. Concurrency tests submit requests together but do not force a particular thread interleaving.
+
+## API error regression tests
+
+Three HTTP integration scenarios verify empty 401/403/404 error metadata, preservation of the bearer challenge and field-level model validation, and safe handling of an unexpected exception with CORS headers. The throwing controller is registered only in a derived test host and is not compiled into the production project. Total test cases: 29 (21 unit and 8 integration).

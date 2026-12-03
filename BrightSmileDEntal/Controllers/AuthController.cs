@@ -170,32 +170,6 @@ namespace BrightSmileDEntal.Controllers
                         "Registration conflicts with an existing database record."
                 });
             }
-            catch (DbUpdateException ex)
-            {
-                _logger.LogError(
-                    ex,
-                    "Database error during patient registration."
-                );
-
-                return StatusCode(500, new
-                {
-                    message =
-                        "Unable to complete registration due to a database error."
-                });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(
-                    ex,
-                    "Unexpected error during patient registration."
-                );
-
-                return StatusCode(500, new
-                {
-                    message =
-                        "An unexpected error occurred during registration."
-                });
-            }
 
             _logger.LogInformation(
                 "Patient account registered successfully. UserId: {UserId}",

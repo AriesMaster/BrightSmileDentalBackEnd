@@ -389,18 +389,6 @@ namespace BrightSmileDEntal.Controllers
                         "An account with this email address already exists."
                 });
             }
-            catch (DbUpdateException ex)
-            {
-                _logger.LogError(
-                    ex,
-                    "Database error while creating dentist account.");
-
-                return StatusCode(500, new
-                {
-                    message =
-                        "Unable to create dentist account due to a database error."
-                });
-            }
 
             _logger.LogInformation(
                 "Dentist account created successfully. UserId: {UserId}",
