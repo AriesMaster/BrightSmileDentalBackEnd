@@ -16,11 +16,15 @@ namespace BrightSmileDEntal.Services
         internal static readonly TimeSpan SouthAfricaUtcOffset =
             TimeSpan.FromHours(2);
 
-        internal static bool IsValidDate(DateTime date)
+        internal static bool IsValidDate(DateTime date) =>
+            IsValidDate(date, DateTime.UtcNow);
+
+        // Explicit clock input makes boundary cases deterministic in tests.
+        internal static bool IsValidDate(DateTime date, DateTime utcNow)
         {
             return date.Kind == DateTimeKind.Utc
-                && date > DateTime.UtcNow
-                && date <= DateTime.UtcNow.AddYears(2);
+                && date > utcNow
+                && date <= utcNow.AddYears(2);
         }
 
         internal static bool IsWithinOperatingHours(

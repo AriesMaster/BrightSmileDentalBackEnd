@@ -17,3 +17,7 @@ Targeted static review: backend master a9b220f7970ba57a56b38bc8b60730a598c8570f,
 Strengths: JWT issuer/audience/signature/lifetime validation; development-only seeding; BCrypt password handling and hashed expiring reset tokens; EF email unique index; appointment transactions and PostgreSQL advisory locking; frontend interceptor only sends bearer to configured API and avoids old 401 clearing a newer session. Preserve these.
 
 Merge gates: backend build, appointment workflow tests (including concurrency and authorization), public demo smoke tests. Pure policy extraction preserves existing rules; no build or tests executed locally for this review. Frontend findings remain open.
+
+## Test foundation (second commit)
+
+BS-07 partially addressed: added an xUnit project to the solution and a mandatory CI test step with TRX artifact. Initial 21 test cases cover pure appointment scheduling rules. BS-01 date/time policy now has regression coverage pending CI. Booking conflicts, authorization, password reset and PostgreSQL integration tests remain open. See BrightSmileDEntal.Tests/README.md.
