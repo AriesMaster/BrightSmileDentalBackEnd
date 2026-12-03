@@ -36,7 +36,7 @@ jobs:
           Jwt__Key: test-only-signing-key-not-used-in-any-deployment-123456789
           Jwt__Issuer: BrightSmileIntegrationTests
           Jwt__Audience: BrightSmileIntegrationTests
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: backend-test-results
@@ -44,7 +44,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - run: dotnet publish BrightSmileDEntal/BrightSmileDEntal.csproj --configuration Release --no-build --output publish
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: dotnet-build
           path: publish/
