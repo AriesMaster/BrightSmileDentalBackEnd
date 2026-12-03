@@ -49,3 +49,7 @@ Removed three empty, unreferenced service placeholders (ProfileService, ServiceS
 ## Deployment hardening (ninth commit)
 
 Added ASP.NET Core liveness/readiness health endpoints and three PostgreSQL HTTP regression cases. Liveness has no DB dependency, readiness checks database connectivity with cooperative timeout and returns generic status. Documented deployment settings and safe ordering for the manual CI gate, production index migration and readiness path. Render settings remain unchanged because connector does not expose these service updates. Backend previews remain disabled; browser/API smoke tests, rate-limit proxy behavior and production migration remain release gates. New CI pending.
+
+## CI runtime maintenance (tenth commit)
+
+Health-probe commit passed both CI workflows (37 cases). Updated setup-dotnet v4 to v5 and both upload-artifact v4 steps to v6, which run on Node 24. Kept .NET SDK selection, PostgreSQL container, test and publish commands, artifact paths and retention unchanged. New CI and warning verification pending. Added a release verification plan with migration, proxy, browser and rollback gates. No production changes.

@@ -25,7 +25,7 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
       - run: dotnet restore BrightSmileDEntal.slnx
@@ -36,7 +36,7 @@ jobs:
           Jwt__Key: test-only-signing-key-not-used-in-any-deployment-123456789
           Jwt__Issuer: BrightSmileIntegrationTests
           Jwt__Audience: BrightSmileIntegrationTests
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: backend-test-results
@@ -44,7 +44,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - run: dotnet publish BrightSmileDEntal/BrightSmileDEntal.csproj --configuration Release --no-build --output publish
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: dotnet-build
           path: publish/
