@@ -380,6 +380,63 @@ public class AppointmentApiIntegrationTests(PostgreSqlFixture fixture) : IClassF
         Assert.True(blocked.Headers.RetryAfter is not null);
     }
 
+
+    [Fact]
+    public async Task Reporting_UsesSastDateBoundariesAndPreservesTotals()
+    {
+        var data = await Seed();
+        // Use a fixed date far from ordinary appointment fixtures.
+        var start = new DateTime(2040, 1, 17, 22, 0, 0, DateTimeKind.Utc);
+        await fixture.Db(async db =>
+        {
+            Appointment Row(DateTime date, string status) => new()
+            {
+                PatientId = data.Patient.Id, DoctorId = data.Dentist.Id,
+                ServiceId = data.ServiceId, AppointmentDate = date, Status = status
+            };
+            db.Appointments.AddRange(Row(start.AddMinutes(-1), "Completed"),
+                Row(start, "Completed"), Row(start.AddHours(12), "Pending"),
+                Row(start.AddDays(1), "Cancelled"));
+            return await db.SaveChangesAsync();
+        });
+        try
+        {
+            using var admin = fixture.Client(data.Admin);
+            using var patient = fixture.Client(data.Patient);
+            const string url = "/api/Reports/overview?from=2040-01-18&to=2040-01-18";
+            using var denied = await patient.GetAsync(url);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            using var response = await admin.GetAsync(url);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+            var summary = result.GetProperty("summary");
+            Assert.Equal(2, summary.GetProperty("totalAppointments").GetInt32());
+            Assert.Equal(1, summary.GetProperty("completedAppointments").GetInt32());
+            Assert.Equal(1, summary.GetProperty("pendingAppointments").GetInt32());
+            Assert.Equal(1, summary.GetProperty("uniquePatients").GetInt32());
+            Assert.Equal(250m, summary.GetProperty("estimatedCompletedValue").GetDecimal());
+            Assert.Equal(250m, summary.GetProperty("estimatedScheduledValue").GetDecimal());
+            Assert.Equal(50m, summary.GetProperty("completionRate").GetDecimal());
+            var daily = result.GetProperty("dailyTrend").EnumerateArray().Single();
+            Assert.Equal("2040-01-18", daily.GetProperty("date").GetString());
+            Assert.Equal(2, daily.GetProperty("count").GetInt32());
+            Assert.Equal(2, result.GetProperty("popularServices").EnumerateArray().Single().GetProperty("appointmentCount").GetInt32());
+            Assert.Equal(2, result.GetProperty("dentistWorkload").EnumerateArray().Single().GetProperty("appointmentCount").GetInt32());
+        }
+        finally
+        {
+            await fixture.Db(db => db.Appointments.Where(a => a.DoctorId == data.Dentist.Id).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
+    public async Task ReportingIndex_IsCreatedByMigration()
+    {
+        var found = await fixture.Db(db => db.Database.SqlQueryRaw<int>(
+            "SELECT count(*)::int AS \"Value\" FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'IX_Appointments_AppointmentDate'").SingleAsync());
+        Assert.Equal(1, found);
+    }
+
     private static async Task AssertError(HttpResponseMessage response, string code)
     {
         var payload = await response.Content.ReadFromJsonAsync<JsonElement>();

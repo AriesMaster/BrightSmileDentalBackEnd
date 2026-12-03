@@ -33,3 +33,7 @@ Three HTTP integration scenarios verify empty 401/403/404 error metadata, preser
 ## Security regression tests
 
 Three additional integration scenarios cover atomic concurrent reset consumption and invalid password boundaries, protection of reserved demo identities, and rate-limit response headers. The dedicated demo fixture requires a clean test database without the reserved patient account and removes its own record. Total: 32 test cases (21 unit, 11 integration). Limits are per peer address per five-minute window, in memory, and reset on process restart. Verify proxy-aware client identification and tune limits before production; do not trust arbitrary forwarding headers.
+
+## Reporting performance tests
+
+Two additional integration cases validate the new appointment-date index after applying migrations and preserve report totals, South African calendar-day boundaries and administrator authorization. Total: 34 cases (21 unit, 13 integration). Query-plan and timing benchmarks with representative data remain outstanding.

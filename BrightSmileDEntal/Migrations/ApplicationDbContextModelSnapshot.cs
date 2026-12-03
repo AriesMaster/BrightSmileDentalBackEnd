@@ -51,6 +51,8 @@ namespace BrightSmileDEntal.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AppointmentDate");
+
                     b.HasIndex("DoctorId");
 
                     b.HasIndex("PatientId");
