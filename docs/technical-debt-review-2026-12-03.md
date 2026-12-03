@@ -41,3 +41,7 @@ BS-03 partially remediated: fixed-window limits per peer for login (20), registe
 ## Reporting query review (seventh commit)
 
 ReportsController already performs a bounded date-range query using AsNoTracking and a projection; no N+1 pattern was found there. Removed unused appointment ID projection and added an EF Core migration/index on AppointmentDate, which supports the existing UTC range predicate. Two regression tests verify the migration index and SAST date boundaries, totals, monetary values and administrator authorization. No production migration has been applied. Index benefit is expected for selective ranges but requires representative EXPLAIN ANALYZE verification; broad ranges may still use sequential scans. Report grouping remains in memory and should be moved to database aggregation only if profiling warrants it. Prior security CI passed; new CI pending. Production migration application and operational rollback plan remain release gates.
+
+## Repository hygiene (eighth commit)
+
+Removed three empty, unreferenced service placeholders (ProfileService, ServiceService, UserService); AppointmentService remains implemented. Corrected obsolete reset-token storage comment in User.cs. BS-09 addressed for these placeholders; substantive service decomposition remains tracked under BS-01. BS-05 frontend generated files addressed in frontend draft PR #13, pending CI and Netlify preview. No production changes.
