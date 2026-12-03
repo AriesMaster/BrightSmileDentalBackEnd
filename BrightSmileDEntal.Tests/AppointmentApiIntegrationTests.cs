@@ -283,6 +283,103 @@ public class AppointmentApiIntegrationTests(PostgreSqlFixture fixture) : IClassF
         await AssertError(response, "INTERNAL_ERROR");
     }
 
+
+    [Fact]
+    public async Task ConcurrentPasswordReset_OnlyOneRequestConsumesToken()
+    {
+        var data = await Seed();
+        var token = Guid.NewGuid().ToString("N");
+        await fixture.Db(async db =>
+        {
+            var user = await db.Users.SingleAsync(u => u.Id == data.Patient.Id);
+            user.ResetToken = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+            user.ResetTokenExpiry = DateTime.UtcNow.AddMinutes(30);
+            return await db.SaveChangesAsync();
+        });
+        using var first = fixture.Client();
+        using var second = fixture.Client();
+        using var invalid = await first.PostAsJsonAsync("/api/Auth/reset-password", new { Token = token, NewPassword = "short" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var oversized = await first.PostAsJsonAsync("/api/Auth/reset-password", new { Token = token, NewPassword = new string('a', 73) });
+        Assert.Equal(HttpStatusCode.BadRequest, oversized.StatusCode);
+        var responses = await Task.WhenAll(
+            first.PostAsJsonAsync("/api/Auth/reset-password", new { Token = token, NewPassword }),
+            second.PostAsJsonAsync("/api/Auth/reset-password", new { Token = token, NewPassword }));
+        try
+        {
+            Assert.Single(responses, response => response.StatusCode == HttpStatusCode.OK);
+            Assert.Single(responses, response => response.StatusCode == HttpStatusCode.BadRequest);
+        }
+        finally { foreach (var response in responses) response.Dispose(); }
+    }
+
+    [Fact]
+    public async Task DemoPasswordRecovery_DoesNotIssueOrConsumeToken()
+    {
+        const string email = "patient@brightsmile.com";
+        var token = Guid.NewGuid().ToString("N");
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+        await fixture.Db(async db =>
+        {
+            Assert.False(await db.Users.AnyAsync(u => u.Email == email),
+                "Reserved demo fixture already exists; use a clean isolated test database.");
+            db.Users.Add(new User
+            {
+                Email = email, Role = UserRoles.Patient,
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword(OldPassword, workFactor: 4),
+                ResetToken = hash, ResetTokenExpiry = DateTime.UtcNow.AddMinutes(30)
+            });
+            return await db.SaveChangesAsync();
+        });
+        try
+        {
+            using var client = fixture.Client();
+            using var reserved = await client.PostAsJsonAsync("/api/Auth/forgot-password", new { Email = email });
+            using var unknown = await client.PostAsJsonAsync("/api/Auth/forgot-password", new { Email = Guid.NewGuid().ToString("N") + "@example.invalid" });
+            Assert.Equal(HttpStatusCode.OK, reserved.StatusCode);
+            Assert.Equal(await unknown.Content.ReadAsStringAsync(), await reserved.Content.ReadAsStringAsync());
+            using var reset = await client.PostAsJsonAsync("/api/Auth/reset-password", new { Token = token, NewPassword });
+            Assert.Equal(HttpStatusCode.BadRequest, reset.StatusCode);
+            var stored = await fixture.Db(db => db.Users.AsNoTracking().SingleAsync(u => u.Email == email));
+            Assert.Equal(hash, stored.ResetToken);
+            Assert.True(BCrypt.Net.BCrypt.Verify(OldPassword, stored.PasswordHash));
+        }
+        finally
+        {
+            await fixture.Db(async db =>
+            {
+                var user = await db.Users.SingleAsync(u => u.Email == email);
+                db.Users.Remove(user);
+                return await db.SaveChangesAsync();
+            });
+        }
+    }
+
+    [Fact]
+    public async Task AuthenticationRateLimit_Returns429AndSecurityHeaders()
+    {
+        using var app = fixture.App.WithWebHostBuilder(_ => { });
+        using var client = app.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false
+        });
+        for (var i = 0; i < 5; i++)
+        {
+            using var allowed = await client.PostAsJsonAsync("/api/Auth/forgot-password",
+                new { Email = Guid.NewGuid().ToString("N") + "@example.invalid" });
+            Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        }
+        using var blocked = await client.PostAsJsonAsync("/api/Auth/forgot-password",
+            new { Email = Guid.NewGuid().ToString("N") + "@example.invalid" });
+        Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+        await AssertError(blocked, "RATE_LIMITED");
+        Assert.Contains("nosniff", blocked.Headers.GetValues("X-Content-Type-Options"));
+        Assert.Contains("DENY", blocked.Headers.GetValues("X-Frame-Options"));
+        Assert.Contains("no-referrer", blocked.Headers.GetValues("Referrer-Policy"));
+        Assert.True(blocked.Headers.CacheControl?.NoStore == true);
+        Assert.True(blocked.Headers.RetryAfter is not null);
+    }
+
     private static async Task AssertError(HttpResponseMessage response, string code)
     {
         var payload = await response.Content.ReadFromJsonAsync<JsonElement>();

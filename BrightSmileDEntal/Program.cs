@@ -1,6 +1,9 @@
 
 using BrightSmileDEntal.Data;
 using BrightSmileDEntal.Errors;
+using BrightSmileDEntal.Security;
+using Microsoft.AspNetCore.RateLimiting;
+using System.Threading.RateLimiting;
 using BrightSmileDEntal.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -14,6 +17,21 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddControllers(options => options.Filters.Add<ApiProblemMetadataFilter>());
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddProblemDetails();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy(AuthRateLimits.Login, context => AuthRateLimits.Partition(context, 20));
+    options.AddPolicy(AuthRateLimits.Register, context => AuthRateLimits.Partition(context, 10));
+    options.AddPolicy(AuthRateLimits.ForgotPassword, context => AuthRateLimits.Partition(context, 5));
+    options.AddPolicy(AuthRateLimits.ResetPassword, context => AuthRateLimits.Partition(context, 10));
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+            context.HttpContext.Response.Headers["Retry-After"] =
+                Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await ApiErrors.WriteAsync(context.HttpContext, StatusCodes.Status429TooManyRequests, cancellationToken);
+    };
+});
 
 // Configure PostgreSQL persistence through Entity Framework Core.
 var connectionString = builder.Configuration
@@ -203,6 +221,23 @@ if (documentationEnabled)
 
 app.UseHttpsRedirection();
 
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api"))
+    {
+        context.Response.OnStarting(() =>
+        {
+            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            context.Response.Headers["X-Frame-Options"] = "DENY";
+            context.Response.Headers["Referrer-Policy"] = "no-referrer";
+            if (context.Request.Path.StartsWithSegments("/api/Auth"))
+                context.Response.Headers["Cache-Control"] = "no-store";
+            return Task.CompletedTask;
+        });
+    }
+    await next();
+});
+app.UseRouting();
 app.UseCors("AllowAngularApp");
 
 // Keep CORS headers on error responses; preserve existing non-empty error bodies.
@@ -215,6 +250,7 @@ app.UseStatusCodePages(async context =>
 });
 
 // Authenticate requests before evaluating endpoint authorization policies.
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 

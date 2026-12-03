@@ -4,6 +4,8 @@ using BrightSmileDEntal.Data;
 using BrightSmileDEntal.DTOs.Auth;
 using BrightSmileDEntal.Models;
 using BrightSmileDEntal.Services;
+using BrightSmileDEntal.Security;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -59,6 +61,7 @@ namespace BrightSmileDEntal.Controllers
         /// <response code="409">An account or database record conflicts with the registration.</response>
         /// <response code="500">Registration could not be completed.</response>
         [HttpPost("register")]
+        [EnableRateLimiting(AuthRateLimits.Register)]
         public async Task<IActionResult> Register(
             [FromBody] RegisterDto dto)
         {
@@ -193,6 +196,7 @@ namespace BrightSmileDEntal.Controllers
         /// <response code="200">Request completed successfully.</response>
         /// <response code="400">The request is invalid.</response>
         [HttpPost("forgot-password")]
+        [EnableRateLimiting(AuthRateLimits.ForgotPassword)]
         public async Task<IActionResult> ForgotPassword(
             PasswordResetRequestDto dto)
         {
@@ -203,8 +207,8 @@ namespace BrightSmileDEntal.Controllers
                     u => u.Email.ToLower() == email
                 );
 
-            // Use a generic response to avoid account enumeration.
-            if (user == null)
+            // Use the same response for unknown and reserved public demo accounts.
+            if (user == null || DemoAccountProtection.IsReserved(user.Email))
             {
                 return Ok(
                     "If that email exists, a password reset link has been sent."
@@ -275,51 +279,43 @@ namespace BrightSmileDEntal.Controllers
         /// <response code="200">Request completed successfully.</response>
         /// <response code="400">The request is invalid.</response>
         [HttpPost("reset-password")]
+        [EnableRateLimiting(AuthRateLimits.ResetPassword)]
         public async Task<IActionResult> ResetPassword(
             ResetPasswordDto dto)
         {
-            if (string.IsNullOrWhiteSpace(dto.Token) ||
-                string.IsNullOrWhiteSpace(dto.NewPassword))
+            if (string.IsNullOrWhiteSpace(dto.Token) || dto.Token.Length > 256 ||
+                string.IsNullOrWhiteSpace(dto.NewPassword) || dto.NewPassword.Length < 8 ||
+                Encoding.UTF8.GetByteCount(dto.NewPassword) > 72)
             {
                 return BadRequest(new
                 {
-                    message = "Invalid token or password."
+                    message = "Invalid token or password. Password must contain at least 8 characters and at most 72 UTF-8 bytes."
                 });
             }
 
-            var hashedToken =
-                HashResetToken(dto.Token);
+            var hashedToken = HashResetToken(dto.Token);
+            var now = DateTime.UtcNow;
+            var user = await _context.Users.AsNoTracking()
+                .FirstOrDefaultAsync(u => u.ResetToken == hashedToken && u.ResetTokenExpiry > now);
 
-            var user = await _context.Users
-                .FirstOrDefaultAsync(
-                    u => u.ResetToken == hashedToken
-                );
+            if (user == null || DemoAccountProtection.IsReserved(user.Email))
+                return BadRequest(new { message = "Invalid or expired token." });
 
-            if (user == null ||
-                user.ResetTokenExpiry == null ||
-                user.ResetTokenExpiry <= DateTime.UtcNow)
-            {
-                return BadRequest(new
-                {
-                    message = "Invalid or expired token."
-                });
-            }
+            var passwordHash = BCrypt.Net.BCrypt.HashPassword(dto.NewPassword);
+            var consumedAt = DateTime.UtcNow;
 
-            user.PasswordHash =
-                BCrypt.Net.BCrypt.HashPassword(
-                    dto.NewPassword
-                );
+            // Atomic compare-and-update: concurrent requests cannot consume the same token twice.
+            var affected = await _context.Users
+                .Where(u => u.Id == user.Id && u.ResetToken == hashedToken && u.ResetTokenExpiry > consumedAt)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(u => u.PasswordHash, passwordHash)
+                    .SetProperty(u => u.ResetToken, (string?)null)
+                    .SetProperty(u => u.ResetTokenExpiry, (DateTime?)null));
 
-            // Invalidate the reset token.
-            user.ResetToken = null;
-            user.ResetTokenExpiry = null;
+            if (affected != 1)
+                return BadRequest(new { message = "Invalid or expired token." });
 
-            await _context.SaveChangesAsync();
-
-            _logger.LogInformation(
-                "Password successfully reset for {Email}",
-                user.Email
-            );
+            _logger.LogInformation("Password successfully reset for UserId: {UserId}", user.Id);
 
             return Ok(new
             {
@@ -339,6 +335,7 @@ namespace BrightSmileDEntal.Controllers
         /// <response code="400">The request is invalid.</response>
         /// <response code="401">The credentials are invalid.</response>
         [HttpPost("login")]
+        [EnableRateLimiting(AuthRateLimits.Login)]
         public async Task<IActionResult> Login(
             LoginDto dto)
         {

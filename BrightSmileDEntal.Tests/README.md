@@ -29,3 +29,7 @@ The test fixture refuses non-loopback or differently named databases. It applies
 ## API error regression tests
 
 Three HTTP integration scenarios verify empty 401/403/404 error metadata, preservation of the bearer challenge and field-level model validation, and safe handling of an unexpected exception with CORS headers. The throwing controller is registered only in a derived test host and is not compiled into the production project. Total test cases: 29 (21 unit and 8 integration).
+
+## Security regression tests
+
+Three additional integration scenarios cover atomic concurrent reset consumption and invalid password boundaries, protection of reserved demo identities, and rate-limit response headers. The dedicated demo fixture requires a clean test database without the reserved patient account and removes its own record. Total: 32 test cases (21 unit, 11 integration). Limits are per peer address per five-minute window, in memory, and reset on process restart. Verify proxy-aware client identification and tune limits before production; do not trust arbitrary forwarding headers.
