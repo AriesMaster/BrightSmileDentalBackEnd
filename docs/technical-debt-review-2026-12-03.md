@@ -21,3 +21,7 @@ Merge gates: backend build, appointment workflow tests (including concurrency an
 ## Test foundation (second commit)
 
 BS-07 partially addressed: added an xUnit project to the solution and a mandatory CI test step with TRX artifact. Initial 21 test cases cover pure appointment scheduling rules. BS-01 date/time policy now has regression coverage pending CI. Booking conflicts, authorization, password reset and PostgreSQL integration tests remain open. See BrightSmileDEntal.Tests/README.md.
+
+## Integration test foundation (third commit)
+
+Added five PostgreSQL-backed HTTP integration scenarios and a disposable PostgreSQL 16 service to CI. Coverage: concurrent booking outcome, rejected reschedule state preservation, role and ownership enforcement, status/cancellation/rebooking, and password reset expiry/replay/login. Tests use synthetic data and refuse non-loopback or non-test databases. CI verification pending. SMTP delivery, forced failure after partial writes, and broader endpoint coverage remain open. BS-07 remains partially addressed until these are validated.

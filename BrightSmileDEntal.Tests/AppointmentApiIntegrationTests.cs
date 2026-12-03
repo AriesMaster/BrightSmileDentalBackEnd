@@ -1,0 +1,230 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using BrightSmileDEntal.Constants;
+using BrightSmileDEntal.Data;
+using BrightSmileDEntal.DTOs.Appointment;
+using BrightSmileDEntal.Models;
+using BrightSmileDEntal.Services;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Xunit;
+
+namespace BrightSmileDEntal.Tests;
+
+public sealed class PostgreSqlFixture : IAsyncLifetime
+{
+    public WebApplicationFactory<Program> App { get; private set; } = null!;
+
+    public async Task InitializeAsync()
+    {
+        var connection = Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
+            ?? throw new InvalidOperationException("Set an explicit local brightsmile_test connection string.");
+        RequireTestDatabase(connection);
+        if (Environment.GetEnvironmentVariable("Jwt__Issuer") != "BrightSmileIntegrationTests" ||
+            Environment.GetEnvironmentVariable("Jwt__Audience") != "BrightSmileIntegrationTests")
+            throw new InvalidOperationException("Use the dedicated integration-test JWT configuration.");
+
+        App = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseEnvironment("Testing"));
+        await using var scope = App.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        RequireTestDatabase(db.Database.GetConnectionString()!);
+        await db.Database.MigrateAsync();
+    }
+
+    private static void RequireTestDatabase(string connection)
+    {
+        var target = new NpgsqlConnectionStringBuilder(connection);
+        if (target.Database != "brightsmile_test" ||
+            (target.Host != "127.0.0.1" && target.Host != "localhost"))
+            throw new InvalidOperationException("Integration tests require a dedicated loopback brightsmile_test database.");
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (App is not null) await App.DisposeAsync();
+    }
+
+    public HttpClient Client(User? user = null)
+    {
+        var client = App.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false
+        });
+        if (user is not null)
+        {
+            using var scope = App.Services.CreateScope();
+            var jwt = scope.ServiceProvider.GetRequiredService<JwtService>().GenerateToken(user);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
+        }
+        return client;
+    }
+
+    public async Task<T> Db<T>(Func<ApplicationDbContext, Task<T>> action)
+    {
+        await using var scope = App.Services.CreateAsyncScope();
+        return await action(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>());
+    }
+}
+
+[Trait("Category", "Integration")]
+public class AppointmentApiIntegrationTests(PostgreSqlFixture fixture) : IClassFixture<PostgreSqlFixture>
+{
+    private const string Route = "/api/Appointments";
+    private const string OldPassword = "Test-only-original-123!";
+    private const string NewPassword = "Test-only-replacement-456!";
+
+    private sealed record Scenario(User Patient, User OtherPatient, User Dentist,
+        User OtherDentist, User Admin, int ServiceId, DateTime Slot)
+    {
+        public CreateAppointmentDto Booking(DateTime? date = null) => new()
+        {
+            DoctorId = Dentist.Id, ServiceId = ServiceId, AppointmentDate = date ?? Slot
+        };
+    }
+
+    private Task<Scenario> Seed() => fixture.Db(async db =>
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        var hash = BCrypt.Net.BCrypt.HashPassword(OldPassword, workFactor: 4);
+        User NewUser(string name, string role) => new()
+        {
+            Email = $"{name}-{suffix}@example.invalid", Role = role, PasswordHash = hash
+        };
+        var patient = NewUser("patient", UserRoles.Patient);
+        var other = NewUser("other", UserRoles.Patient);
+        var dentist = NewUser("dentist", UserRoles.Dentist);
+        var otherDentist = NewUser("other-dentist", UserRoles.Dentist);
+        var admin = NewUser("admin", UserRoles.Admin);
+        var service = new Service { Name = $"Test cleaning {suffix}", Description = "Synthetic", Price = 250m };
+        db.Users.AddRange(patient, other, dentist, otherDentist, admin);
+        db.Services.Add(service);
+        await db.SaveChangesAsync();
+        var slot = DateTime.UtcNow.Date.AddDays(7).AddHours(8);
+        while (slot.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) slot = slot.AddDays(1);
+        return new Scenario(patient, other, dentist, otherDentist, admin, service.Id, slot);
+    });
+
+    private async Task<AppointmentDto> Book(HttpClient client, Scenario data, DateTime? date = null)
+    {
+        using var response = await client.PostAsJsonAsync(Route, data.Booking(date));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<AppointmentDto>())!;
+    }
+
+    [Fact]
+    public async Task ConcurrentBookings_OnlyOneCommits()
+    {
+        var data = await Seed();
+        using var first = fixture.Client(data.Patient);
+        using var second = fixture.Client(data.OtherPatient);
+        // Use the real database and independent HTTP request scopes.
+        var responses = await Task.WhenAll(first.PostAsJsonAsync(Route, data.Booking()),
+            second.PostAsJsonAsync(Route, data.Booking()));
+        try
+        {
+            Assert.Single(responses, r => r.StatusCode == HttpStatusCode.Created);
+            Assert.Single(responses, r => r.StatusCode == HttpStatusCode.Conflict);
+            Assert.Equal(1, await fixture.Db(db => db.Appointments.CountAsync(a => a.DoctorId == data.Dentist.Id)));
+        }
+        finally { foreach (var response in responses) response.Dispose(); }
+    }
+
+    [Fact]
+    public async Task ConflictOnReschedule_PreservesOriginalDate()
+    {
+        var data = await Seed();
+        using var first = fixture.Client(data.Patient);
+        using var second = fixture.Client(data.OtherPatient);
+        var original = await Book(first, data);
+        await Book(second, data, data.Slot.AddMinutes(30));
+        using var response = await first.PutAsJsonAsync($"{Route}/{original.Id}",
+            new { AppointmentDate = data.Slot.AddMinutes(30), AdditionalInfo = "must not persist" });
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var saved = await fixture.Db(db => db.Appointments.AsNoTracking().SingleAsync(a => a.Id == original.Id));
+        Assert.Equal(data.Slot, saved.AppointmentDate);
+        Assert.Null(saved.AdditionalInfo);
+        Assert.Equal("Pending", saved.Status);
+    }
+
+    [Fact]
+    public async Task Authorization_EnforcesRolesAndOwnership()
+    {
+        var data = await Seed();
+        using var patient = fixture.Client(data.Patient);
+        using var stranger = fixture.Client(data.OtherPatient);
+        using var dentist = fixture.Client(data.Dentist);
+        using var otherDentist = fixture.Client(data.OtherDentist);
+        using var admin = fixture.Client(data.Admin);
+        using var anonymous = fixture.Client();
+        var booking = await Book(patient, data);
+        var url = $"{Route}/{booking.Id}";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await stranger.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await otherDentist.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await patient.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await dentist.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await patient.GetAsync(Route)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await dentist.PostAsJsonAsync(Route, data.Booking())).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await stranger.PatchAsync(url + "/cancel", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await otherDentist.PatchAsJsonAsync(url + "/status", new { Status = "Confirmed" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await patient.PatchAsJsonAsync(url + "/status", new { Status = "Confirmed" })).StatusCode);
+        Assert.Equal("Pending", await fixture.Db(db => db.Appointments.Where(a => a.Id == booking.Id).Select(a => a.Status).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task Lifecycle_ConfirmCancelAndReleaseSlot()
+    {
+        var data = await Seed();
+        using var patient = fixture.Client(data.Patient);
+        using var dentist = fixture.Client(data.Dentist);
+        using var other = fixture.Client(data.OtherPatient);
+        var booking = await Book(patient, data);
+        var url = $"{Route}/{booking.Id}";
+        Assert.Equal(HttpStatusCode.Conflict, (await dentist.PatchAsJsonAsync(url + "/status", new { Status = "Completed" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await dentist.PatchAsJsonAsync(url + "/status", new { Status = "Confirmed" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await dentist.PatchAsJsonAsync(url + "/status", new { Status = "Completed" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await patient.PutAsJsonAsync(url, new { AppointmentDate = data.Slot.AddMinutes(30) })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await patient.PatchAsync(url + "/cancel", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await patient.PatchAsync(url + "/cancel", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await dentist.PatchAsJsonAsync(url + "/status", new { Status = "Confirmed" })).StatusCode);
+        var replacement = await Book(other, data);
+        Assert.NotEqual(booking.Id, replacement.Id);
+        Assert.Equal("Cancelled", await fixture.Db(db => db.Appointments.Where(a => a.Id == booking.Id).Select(a => a.Status).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task PasswordReset_ExpiresAndInvalidatesToken()
+    {
+        var data = await Seed();
+        var token = Guid.NewGuid().ToString("N");
+        async Task SetExpiry(DateTime expiry) => await fixture.Db(async db =>
+        {
+            var user = await db.Users.SingleAsync(u => u.Id == data.Patient.Id);
+            user.ResetToken = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+            user.ResetTokenExpiry = expiry;
+            return await db.SaveChangesAsync();
+        });
+        using var client = fixture.Client();
+        var payload = new { Token = token, NewPassword };
+        await SetExpiry(DateTime.UtcNow.AddMinutes(-1));
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/Auth/reset-password", payload)).StatusCode);
+        await SetExpiry(DateTime.UtcNow.AddMinutes(30));
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/Auth/reset-password", payload)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/Auth/reset-password", payload)).StatusCode);
+        var user = await fixture.Db(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == data.Patient.Id));
+        Assert.Null(user.ResetToken);
+        Assert.Null(user.ResetTokenExpiry);
+        Assert.True(BCrypt.Net.BCrypt.Verify(NewPassword, user.PasswordHash));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/Auth/login", new { user.Email, Password = OldPassword })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/Auth/login", new { user.Email, Password = NewPassword })).StatusCode);
+    }
+}

@@ -208,3 +208,6 @@ app.UseAuthorization();
 app.MapControllers();
 
 app.Run();
+
+// Expose the entry point to the ASP.NET Core integration test host.
+public partial class Program { }
