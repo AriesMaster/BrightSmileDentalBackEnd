@@ -25,3 +25,7 @@ BS-07 partially addressed: added an xUnit project to the solution and a mandator
 ## Integration test foundation (third commit)
 
 Added five PostgreSQL-backed HTTP integration scenarios and a disposable PostgreSQL 16 service to CI. Coverage: concurrent booking outcome, rejected reschedule state preservation, role and ownership enforcement, status/cancellation/rebooking, and password reset expiry/replay/login. Tests use synthetic data and refuse non-loopback or non-test databases. CI verification pending. SMTP delivery, forced failure after partial writes, and broader endpoint coverage remain open. BS-07 remains partially addressed until these are validated.
+
+## Appointment mutation service (fourth commit)
+
+BS-01 partially remediated: booking, rescheduling, status updates and cancellation now run in the scoped AppointmentService, with explicit actor identity and ownership checks. A typed operation result is mapped to existing HTTP status codes and response shapes by the controller. Shared appointment query/DTO mapping moved to AppointmentReadModel. All four transaction boundaries, advisory locks, conflict checks and save/commit operations retained. Read endpoints and availability orchestration remain in controller for a later focused refactor. Existing 26-case test suite is the regression gate; no local execution. Prior integration PR CI succeeded before this change.

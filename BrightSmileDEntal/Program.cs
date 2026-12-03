@@ -26,6 +26,7 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseNpgsql(connectionString));
 
 builder.Services.AddScoped<JwtService>();
+builder.Services.AddScoped<AppointmentService>();
 builder.Services.AddScoped<EmailService>();
 
 // Allow requests from the local Angular application and deployed frontend.
