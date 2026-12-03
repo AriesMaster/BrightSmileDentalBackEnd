@@ -10,7 +10,7 @@ namespace BrightSmileDEntal.Models
 
         public string Role { get; set; } = "Patient";
 
-        // Token used for password reset flows. Stored as plain string (random token).
+        // SHA-256 digest of the password reset token; never store the raw token.
         // This field is optional and is set when a password reset is requested.
         public string? ResetToken { get; set; }
 

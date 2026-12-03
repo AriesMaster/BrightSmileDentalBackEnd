@@ -9,15 +9,42 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: brightsmile_test
+          POSTGRES_USER: test_runner
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test_runner -d brightsmile_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
       - run: dotnet restore BrightSmileDEntal.slnx
       - run: dotnet build BrightSmileDEntal.slnx --configuration Release --no-restore
+      - run: dotnet test BrightSmileDEntal.slnx --configuration Release --no-build --logger "trx;LogFileName=backend-tests.trx" --results-directory TestResults
+        env:
+          ConnectionStrings__DefaultConnection: Host=127.0.0.1;Port=5432;Database=brightsmile_test;Username=test_runner;Password=ci-only-password
+          Jwt__Key: test-only-signing-key-not-used-in-any-deployment-123456789
+          Jwt__Issuer: BrightSmileIntegrationTests
+          Jwt__Audience: BrightSmileIntegrationTests
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: backend-test-results
+          path: TestResults/
+          if-no-files-found: ignore
+          retention-days: 7
       - run: dotnet publish BrightSmileDEntal/BrightSmileDEntal.csproj --configuration Release --no-build --output publish
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: dotnet-build
           path: publish/

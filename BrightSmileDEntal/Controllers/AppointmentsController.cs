@@ -3,10 +3,12 @@ using System.Security.Claims;
 using BrightSmileDEntal.Constants;
 using BrightSmileDEntal.Data;
 using BrightSmileDEntal.DTOs.Appointment;
-using BrightSmileDEntal.Models;
+using BrightSmileDEntal.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using static BrightSmileDEntal.Services.AppointmentSchedulingPolicy;
+using static BrightSmileDEntal.Data.AppointmentReadModel;
 
 namespace BrightSmileDEntal.Controllers
 {
@@ -19,25 +21,17 @@ namespace BrightSmileDEntal.Controllers
     public class AppointmentsController : ControllerBase
     {
         private readonly ApplicationDbContext _context;
-
-        private const int AppointmentDurationMinutes = 30;
-
-        private static readonly TimeSpan OpeningTime =
-            new(9, 0, 0);
-
-        private static readonly TimeSpan ClosingTime =
-            new(17, 0, 0);
-
-        private static readonly TimeSpan SouthAfricaUtcOffset =
-            TimeSpan.FromHours(2);
+        private readonly AppointmentService _appointments;
 
         /// <summary>
         /// Initializes the appointment controller.
         /// </summary>
         /// <param name="context">The database context used to access appointments.</param>
-        public AppointmentsController(ApplicationDbContext context)
+        /// <param name="appointments">Application service for appointment mutations.</param>
+        public AppointmentsController(ApplicationDbContext context, AppointmentService appointments)
         {
             _context = context;
+            _appointments = appointments;
         }
 
 
@@ -58,147 +52,6 @@ namespace BrightSmileDEntal.Controllers
             User.IsInRole(UserRoles.Admin);
 
 
-        private static bool IsValidDate(DateTime date)
-        {
-            return date.Kind == DateTimeKind.Utc
-                && date > DateTime.UtcNow
-                && date <= DateTime.UtcNow.AddYears(2);
-        }
-
-        private static bool IsWithinOperatingHours(
-            DateTime appointmentDate)
-        {
-            if (appointmentDate.Kind != DateTimeKind.Utc)
-                return false;
-
-            // South Africa uses UTC+02:00 year-round.
-            var southAfricanTime =
-                appointmentDate.Add(SouthAfricaUtcOffset);
-
-            // Monday to Friday only.
-            if (southAfricanTime.DayOfWeek ==
-                    DayOfWeek.Saturday ||
-                southAfricanTime.DayOfWeek ==
-                    DayOfWeek.Sunday)
-            {
-                return false;
-            }
-
-            // Only :00 and :30 appointment starts.
-            if (southAfricanTime.Minute != 0 &&
-                southAfricanTime.Minute != 30)
-            {
-                return false;
-            }
-
-            // No extra seconds or fractional seconds.
-            if (southAfricanTime.Second != 0 ||
-                southAfricanTime.Ticks %
-                    TimeSpan.TicksPerSecond != 0)
-            {
-                return false;
-            }
-
-            var appointmentStart =
-                southAfricanTime.TimeOfDay;
-
-            var appointmentEnd =
-                appointmentStart.Add(
-                    TimeSpan.FromMinutes(
-                        AppointmentDurationMinutes));
-
-            return appointmentStart >= OpeningTime &&
-                   appointmentEnd <= ClosingTime;
-        }
-
-        private static bool IsActive(string status)
-        {
-            return status == "Pending"
-                || status == "Confirmed";
-        }
-
-
-        // The transaction-scoped lock prevents concurrent bookings for the same dentist.
-        private async Task LockDentistSchedule(int doctorId)
-        {
-            // Must be called within an active transaction.
-            await _context.Database.ExecuteSqlInterpolatedAsync(
-                $"SELECT pg_advisory_xact_lock(48291, {doctorId})");
-        }
-
-
-        private async Task<bool> HasConflict(
-            int doctorId,
-            DateTime appointmentDate,
-            int? excludeAppointmentId = null)
-        {
-            var appointmentEnd = appointmentDate
-                .AddMinutes(AppointmentDurationMinutes);
-
-            var earliestConflictingStart = appointmentDate
-                .AddMinutes(-AppointmentDurationMinutes);
-
-            return await _context.Appointments.AnyAsync(a =>
-                a.DoctorId == doctorId
-                && (a.Status == "Pending"
-                    || a.Status == "Confirmed")
-                && a.AppointmentDate >
-                    earliestConflictingStart
-                && a.AppointmentDate < appointmentEnd
-                && (!excludeAppointmentId.HasValue
-                    || a.Id != excludeAppointmentId.Value));
-        }
-
-
-        private IQueryable<Appointment> AppointmentQuery()
-        {
-            return _context.Appointments
-                .AsNoTracking()
-                .Include(a => a.Patient)
-                    .ThenInclude(p => p.Profile)
-                .Include(a => a.Doctor)
-                    .ThenInclude(d => d.Profile)
-                .Include(a => a.Service);
-        }
-
-        private static string GetDisplayName(User user)
-        {
-            if (user.Profile == null)
-                return user.Email;
-
-            var name = string.Join(" ",
-                new[]
-                {
-                    user.Profile.FirstName,
-                    user.Profile.LastName
-                }.Where(n => !string.IsNullOrWhiteSpace(n)));
-
-            return string.IsNullOrWhiteSpace(name)
-                ? user.Email
-                : name;
-        }
-
-        private static AppointmentDto MapToDto(
-            Appointment appointment)
-        {
-            return new AppointmentDto
-            {
-                Id = appointment.Id,
-                PatientId = appointment.PatientId,
-                PatientName = GetDisplayName(
-                    appointment.Patient),
-                DoctorId = appointment.DoctorId,
-                DoctorName = GetDisplayName(
-                    appointment.Doctor),
-                ServiceId = appointment.ServiceId,
-                ServiceName = appointment.Service.Name,
-                ServicePrice = appointment.Service.Price,
-                AppointmentDate = appointment.AppointmentDate,
-                Status = appointment.Status,
-                AdditionalInfo = appointment.AdditionalInfo
-            };
-        }
-
 
         /// <summary>
         /// Returns all appointments, ordered by appointment date.
@@ -215,7 +68,7 @@ namespace BrightSmileDEntal.Controllers
         public async Task<ActionResult<IEnumerable<AppointmentDto>>>
             GetAllAppointments()
         {
-            var appointments = await AppointmentQuery()
+            var appointments = await AppointmentQuery(_context)
                 .OrderBy(a => a.AppointmentDate)
                 .ToListAsync();
 
@@ -243,7 +96,7 @@ namespace BrightSmileDEntal.Controllers
             if (userId == null)
                 return Unauthorized();
 
-            var appointments = await AppointmentQuery()
+            var appointments = await AppointmentQuery(_context)
                 .Where(a => a.PatientId == userId.Value)
                 .OrderBy(a => a.AppointmentDate)
                 .ToListAsync();
@@ -272,7 +125,7 @@ namespace BrightSmileDEntal.Controllers
             if (userId == null)
                 return Unauthorized();
 
-            var appointments = await AppointmentQuery()
+            var appointments = await AppointmentQuery(_context)
                 .Where(a => a.DoctorId == userId.Value)
                 .OrderBy(a => a.AppointmentDate)
                 .ToListAsync();
@@ -301,7 +154,7 @@ namespace BrightSmileDEntal.Controllers
             if (userId == null)
                 return Unauthorized();
 
-            var appointment = await AppointmentQuery()
+            var appointment = await AppointmentQuery(_context)
                 .FirstOrDefaultAsync(a => a.Id == id);
 
             if (appointment == null)
@@ -472,96 +325,10 @@ namespace BrightSmileDEntal.Controllers
             CreateAppointment(
                 [FromBody] CreateAppointmentDto dto)
         {
-            var patientId = CurrentUserId;
-
-            if (patientId == null)
-                return Unauthorized();
-
-            if (!IsValidDate(dto.AppointmentDate))
-            {
-                return BadRequest(new
-                {
-                    message =
-                        "Appointment date must be a future UTC date within two years."
-                });
-            }
-
-            if (!IsWithinOperatingHours(dto.AppointmentDate))
-            {
-                return BadRequest(new
-                {
-                    message =
-                        "Appointments are available Monday to Friday, " +
-                        "09:00 to 17:00 South African time. " +
-                        "Please select a 30-minute slot between " +
-                        "09:00 and 16:30."
-                });
-            }
-
-            var doctorExists = await _context.Users
-                .AnyAsync(u =>
-                    u.Id == dto.DoctorId
-                    && u.Role == UserRoles.Dentist);
-
-            if (!doctorExists)
-            {
-                return BadRequest(new
-                {
-                    message = "Selected dentist is invalid."
-                });
-            }
-
-            var serviceExists = await _context.Services
-                .AnyAsync(s => s.Id == dto.ServiceId);
-
-            if (!serviceExists)
-            {
-                return BadRequest(new
-                {
-                    message = "Selected service is invalid."
-                });
-            }
-
-            await using var transaction =
-                await _context.Database.BeginTransactionAsync();
-
-            // Serialize bookings for this dentist.
-            await LockDentistSchedule(dto.DoctorId);
-
-            // Recheck availability inside the transaction.
-            if (await HasConflict(
-                dto.DoctorId,
-                dto.AppointmentDate))
-            {
-                return Conflict(new
-                {
-                    message =
-                        "The dentist already has an appointment during this time."
-                });
-            }
-
-            var appointment = new Appointment
-            {
-                PatientId = patientId.Value,
-                DoctorId = dto.DoctorId,
-                ServiceId = dto.ServiceId,
-                AppointmentDate = dto.AppointmentDate,
-                AdditionalInfo = dto.AdditionalInfo?.Trim(),
-                Status = "Pending"
-            };
-
-            _context.Appointments.Add(appointment);
-
-            await _context.SaveChangesAsync();
-            await transaction.CommitAsync();
-
-            var created = await AppointmentQuery()
-                .FirstAsync(a => a.Id == appointment.Id);
-
-            return CreatedAtAction(
-                nameof(GetAppointment),
-                new { id = appointment.Id },
-                MapToDto(created));
+            var result = await _appointments.CreateAppointmentAsync(CurrentUserId, dto);
+            return result.Outcome == AppointmentOutcome.Success
+                ? CreatedAtAction(nameof(GetAppointment), new { id = result.Value!.Id }, result.Value)
+                : ToActionResult(result);
         }
 
 
@@ -585,96 +352,7 @@ namespace BrightSmileDEntal.Controllers
                 int id,
                 [FromBody] UpdateAppointmentDto dto)
         {
-            var patientId = CurrentUserId;
-
-            if (patientId == null)
-                return Unauthorized();
-
-            if (!IsValidDate(dto.AppointmentDate))
-            {
-                return BadRequest(new
-                {
-                    message =
-                        "Appointment date must be a future UTC date within two years."
-                });
-            }
-
-            if (!IsWithinOperatingHours(dto.AppointmentDate))
-            {
-                return BadRequest(new
-                {
-                    message =
-                        "Appointments are available Monday to Friday, " +
-                        "09:00 to 17:00 South African time. " +
-                        "Please select a 30-minute slot between " +
-                        "09:00 and 16:30."
-                });
-            }
-
-            await using var transaction =
-                await _context.Database.BeginTransactionAsync();
-
-            var doctorId = await _context.Appointments
-                .Where(a => a.Id == id)
-                .Select(a => (int?)a.DoctorId)
-                .FirstOrDefaultAsync();
-
-            if (doctorId == null)
-            {
-                return NotFound(new
-                {
-                    message = "Appointment not found."
-                });
-            }
-
-            await LockDentistSchedule(doctorId.Value);
-
-            var appointment = await _context.Appointments
-                .FirstOrDefaultAsync(a => a.Id == id);
-
-            if (appointment == null)
-            {
-                return NotFound(new
-                {
-                    message = "Appointment not found."
-                });
-            }
-
-            if (appointment.PatientId != patientId.Value)
-                return Forbid();
-
-            if (appointment.Status != "Pending")
-            {
-                return Conflict(new
-                {
-                    message =
-                        "Only pending appointments can be rescheduled."
-                });
-            }
-
-            if (await HasConflict(
-                appointment.DoctorId,
-                dto.AppointmentDate,
-                appointment.Id))
-            {
-                return Conflict(new
-                {
-                    message =
-                        "The dentist already has an appointment during this time."
-                });
-            }
-
-            appointment.AppointmentDate = dto.AppointmentDate;
-            appointment.AdditionalInfo =
-                dto.AdditionalInfo?.Trim();
-
-            await _context.SaveChangesAsync();
-            await transaction.CommitAsync();
-
-            var updated = await AppointmentQuery()
-                .FirstAsync(a => a.Id == id);
-
-            return Ok(MapToDto(updated));
+            return ToActionResult(await _appointments.UpdateAppointmentAsync(CurrentUserId, id, dto));
         }
 
 
@@ -697,109 +375,7 @@ namespace BrightSmileDEntal.Controllers
             int id,
             [FromBody] UpdateAppointmentStatusDto dto)
         {
-            var userId = CurrentUserId;
-
-            if (userId == null)
-                return Unauthorized();
-
-            var status = dto.Status?.Trim();
-
-            if (status != "Confirmed"
-                && status != "Completed"
-                && status != "Cancelled")
-            {
-                return BadRequest(new
-                {
-                    message =
-                        "Status must be Confirmed, Completed or Cancelled."
-                });
-            }
-
-            await using var transaction =
-                await _context.Database.BeginTransactionAsync();
-
-            var doctorId = await _context.Appointments
-                .Where(a => a.Id == id)
-                .Select(a => (int?)a.DoctorId)
-                .FirstOrDefaultAsync();
-
-            if (doctorId == null)
-            {
-                return NotFound(new
-                {
-                    message = "Appointment not found."
-                });
-            }
-
-            await LockDentistSchedule(doctorId.Value);
-
-            var appointment = await _context.Appointments
-                .FirstOrDefaultAsync(a => a.Id == id);
-
-            if (appointment == null)
-            {
-                return NotFound(new
-                {
-                    message = "Appointment not found."
-                });
-            }
-
-            if (!IsAdmin
-                && appointment.DoctorId != userId.Value)
-            {
-                return Forbid();
-            }
-
-            if (!IsActive(appointment.Status))
-            {
-                return Conflict(new
-                {
-                    message =
-                        "This appointment can no longer be updated."
-                });
-            }
-
-            if (status == "Confirmed"
-                && appointment.Status != "Pending")
-            {
-                return Conflict(new
-                {
-                    message =
-                        "Only pending appointments can be confirmed."
-                });
-            }
-
-            if (status == "Completed"
-                && appointment.Status != "Confirmed")
-            {
-                return Conflict(new
-                {
-                    message =
-                        "Only confirmed appointments can be completed."
-                });
-            }
-
-            if (status == "Completed"
-                && appointment.AppointmentDate > DateTime.UtcNow)
-            {
-                return Conflict(new
-                {
-                    message =
-                        "A future appointment cannot be completed."
-                });
-            }
-
-            appointment.Status = status;
-
-            await _context.SaveChangesAsync();
-            await transaction.CommitAsync();
-
-            return Ok(new
-            {
-                message = "Appointment status updated.",
-                appointment.Id,
-                appointment.Status
-            });
+            return ToActionResult(await _appointments.UpdateStatusAsync(CurrentUserId, IsAdmin, id, dto));
         }
 
 
@@ -819,66 +395,20 @@ namespace BrightSmileDEntal.Controllers
             UserRoles.Patient + "," + UserRoles.Admin)]
         public async Task<IActionResult> CancelAppointment(int id)
         {
-            var userId = CurrentUserId;
-
-            if (userId == null)
-                return Unauthorized();
-
-            await using var transaction =
-                await _context.Database.BeginTransactionAsync();
-
-            var doctorId = await _context.Appointments
-                .Where(a => a.Id == id)
-                .Select(a => (int?)a.DoctorId)
-                .FirstOrDefaultAsync();
-
-            if (doctorId == null)
+            return ToActionResult(await _appointments.CancelAppointmentAsync(CurrentUserId, IsAdmin, id));
+        }
+        private ActionResult ToActionResult<T>(AppointmentOperationResult<T> result) where T : class
+        {
+            return result.Outcome switch
             {
-                return NotFound(new
-                {
-                    message = "Appointment not found."
-                });
-            }
-
-            await LockDentistSchedule(doctorId.Value);
-
-            var appointment = await _context.Appointments
-                .FirstOrDefaultAsync(a => a.Id == id);
-
-            if (appointment == null)
-            {
-                return NotFound(new
-                {
-                    message = "Appointment not found."
-                });
-            }
-
-            if (!IsAdmin
-                && appointment.PatientId != userId.Value)
-            {
-                return Forbid();
-            }
-
-            if (!IsActive(appointment.Status))
-            {
-                return Conflict(new
-                {
-                    message =
-                        "Only active appointments can be cancelled."
-                });
-            }
-
-            appointment.Status = "Cancelled";
-
-            await _context.SaveChangesAsync();
-            await transaction.CommitAsync();
-
-            return Ok(new
-            {
-                message = "Appointment cancelled successfully.",
-                appointment.Id,
-                appointment.Status
-            });
+                AppointmentOutcome.Success => Ok(result.Value),
+                AppointmentOutcome.BadRequest => BadRequest(new { message = result.Message }),
+                AppointmentOutcome.NotFound => NotFound(new { message = result.Message }),
+                AppointmentOutcome.Conflict => Conflict(new { message = result.Message }),
+                AppointmentOutcome.Unauthorized => Unauthorized(),
+                AppointmentOutcome.Forbidden => Forbid(),
+                _ => throw new InvalidOperationException("Unknown appointment operation outcome.")
+            };
         }
     }
 }

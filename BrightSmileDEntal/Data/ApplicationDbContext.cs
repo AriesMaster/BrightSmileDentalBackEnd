@@ -29,6 +29,9 @@ namespace BrightSmileDEntal.Data
                 .HasForeignKey<Profile>(p => p.UserId);
 
             modelBuilder.Entity<Appointment>()
+                .HasIndex(a => a.AppointmentDate);
+
+            modelBuilder.Entity<Appointment>()
                 .HasOne(a => a.Patient)
                 .WithMany()
                 .HasForeignKey(a => a.PatientId)

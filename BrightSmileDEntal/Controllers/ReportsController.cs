@@ -91,7 +91,6 @@ public class ReportsController : ControllerBase
                 a.AppointmentDate < endUtc)
             .Select(a => new
             {
-                a.Id,
                 a.PatientId,
                 a.DoctorId,
                 a.AppointmentDate,

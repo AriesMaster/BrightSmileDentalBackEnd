@@ -1,5 +1,11 @@
 
 using BrightSmileDEntal.Data;
+using BrightSmileDEntal.Errors;
+using BrightSmileDEntal.Health;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using BrightSmileDEntal.Security;
+using Microsoft.AspNetCore.RateLimiting;
+using System.Threading.RateLimiting;
 using BrightSmileDEntal.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -10,7 +16,24 @@ using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers();
+builder.Services.AddControllers(options => options.Filters.Add<ApiProblemMetadataFilter>());
+builder.Services.AddExceptionHandler<ApiExceptionHandler>();
+builder.Services.AddProblemDetails();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy(AuthRateLimits.Login, _ => AuthRateLimits.Partition(60));
+    options.AddPolicy(AuthRateLimits.Register, _ => AuthRateLimits.Partition(20));
+    options.AddPolicy(AuthRateLimits.ForgotPassword, _ => AuthRateLimits.Partition(10));
+    options.AddPolicy(AuthRateLimits.ResetPassword, _ => AuthRateLimits.Partition(20));
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+            context.HttpContext.Response.Headers["Retry-After"] =
+                Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await ApiErrors.WriteAsync(context.HttpContext, StatusCodes.Status429TooManyRequests, cancellationToken);
+    };
+});
 
 // Configure PostgreSQL persistence through Entity Framework Core.
 var connectionString = builder.Configuration
@@ -25,7 +48,11 @@ if (string.IsNullOrWhiteSpace(connectionString))
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseNpgsql(connectionString));
 
+builder.Services.AddHealthChecks()
+    .AddCheck<DatabaseReadinessCheck>("database", tags: ["ready"], timeout: TimeSpan.FromSeconds(5));
+
 builder.Services.AddScoped<JwtService>();
+builder.Services.AddScoped<AppointmentService>();
 builder.Services.AddScoped<EmailService>();
 
 // Allow requests from the local Angular application and deployed frontend.
@@ -197,14 +224,56 @@ if (documentationEnabled)
     });
 }
 
-app.UseHttpsRedirection();
+// Render probes the container over HTTP; only the non-sensitive health paths bypass redirect.
+app.UseWhen(context => !context.Request.Path.StartsWithSegments("/health"),
+    branch => branch.UseHttpsRedirection());
 
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api"))
+    {
+        context.Response.OnStarting(() =>
+        {
+            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            context.Response.Headers["X-Frame-Options"] = "DENY";
+            context.Response.Headers["Referrer-Policy"] = "no-referrer";
+            if (context.Request.Path.StartsWithSegments("/api/Auth"))
+                context.Response.Headers["Cache-Control"] = "no-store";
+            return Task.CompletedTask;
+        });
+    }
+    await next();
+});
+app.UseRouting();
 app.UseCors("AllowAngularApp");
 
+// Keep CORS headers on error responses; preserve existing non-empty error bodies.
+app.UseExceptionHandler();
+app.UseStatusCodePages(async context =>
+{
+    var http = context.HttpContext;
+    if (http.Request.Path.StartsWithSegments("/api"))
+        await ApiErrors.WriteAsync(http, http.Response.StatusCode, http.RequestAborted);
+});
+
 // Authenticate requests before evaluating endpoint authorization policies.
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = _ => false
+}).AllowAnonymous().ExcludeFromDescription();
+
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready")
+}).AllowAnonymous().ExcludeFromDescription();
 
 app.MapControllers();
 
 app.Run();
+
+// Expose the entry point to the ASP.NET Core integration test host.
+public partial class Program { }
