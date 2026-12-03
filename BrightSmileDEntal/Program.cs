@@ -22,10 +22,10 @@ builder.Services.AddProblemDetails();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddPolicy(AuthRateLimits.Login, context => AuthRateLimits.Partition(context, 20));
-    options.AddPolicy(AuthRateLimits.Register, context => AuthRateLimits.Partition(context, 10));
-    options.AddPolicy(AuthRateLimits.ForgotPassword, context => AuthRateLimits.Partition(context, 5));
-    options.AddPolicy(AuthRateLimits.ResetPassword, context => AuthRateLimits.Partition(context, 10));
+    options.AddPolicy(AuthRateLimits.Login, _ => AuthRateLimits.Partition(60));
+    options.AddPolicy(AuthRateLimits.Register, _ => AuthRateLimits.Partition(20));
+    options.AddPolicy(AuthRateLimits.ForgotPassword, _ => AuthRateLimits.Partition(10));
+    options.AddPolicy(AuthRateLimits.ResetPassword, _ => AuthRateLimits.Partition(20));
     options.OnRejected = async (context, cancellationToken) =>
     {
         if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))

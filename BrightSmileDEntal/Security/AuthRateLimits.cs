@@ -9,15 +9,15 @@ internal static class AuthRateLimits
     internal const string ForgotPassword = "auth-forgot-password";
     internal const string ResetPassword = "auth-reset-password";
 
-    internal static RateLimitPartition<string> Partition(HttpContext context, int permitLimit)
+    internal static RateLimitPartition<string> Partition(int permitLimit)
     {
-        // Use the actual peer address, never an untrusted client-supplied forwarding header.
-        // Behind a proxy, configure trusted forwarding at the host before enabling per-client limits.
-        var peer = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        return RateLimitPartition.GetFixedWindowLimiter(peer, _ => new FixedWindowRateLimiterOptions
+        // Render ingress does not expose a verified trusted proxy chain for this deployment.
+        // Deliberately use a single per-policy budget rather than treating proxy peers as clients
+        // or allowing callers to choose partitions via forwarded headers.
+        return RateLimitPartition.GetFixedWindowLimiter("shared-ingress", _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = permitLimit,
-            Window = TimeSpan.FromMinutes(5),
+            Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0,
             AutoReplenishment = true
         });

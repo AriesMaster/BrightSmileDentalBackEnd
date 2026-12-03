@@ -364,12 +364,16 @@ public class AppointmentApiIntegrationTests(PostgreSqlFixture fixture) : IClassF
         {
             BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false
         });
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < 10; i++)
         {
+            client.DefaultRequestHeaders.Remove("X-Forwarded-For");
+            client.DefaultRequestHeaders.Add("X-Forwarded-For", $"198.51.100.{i + 1}");
             using var allowed = await client.PostAsJsonAsync("/api/Auth/forgot-password",
                 new { Email = Guid.NewGuid().ToString("N") + "@example.invalid" });
             Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         }
+        client.DefaultRequestHeaders.Remove("X-Forwarded-For");
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", "203.0.113.99");
         using var blocked = await client.PostAsJsonAsync("/api/Auth/forgot-password",
             new { Email = Guid.NewGuid().ToString("N") + "@example.invalid" });
         Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);

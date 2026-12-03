@@ -25,3 +25,7 @@ Status: review branches only. No production changes authorized by this document.
 ## Deferred work
 
 Actual query-plan/timing benchmarks, JWT storage/revocation redesign, full demo data isolation, distributed rate limits, SMTP verification, further read-service extraction and SCSS pruning are outstanding. Distinguish these from the release-blocking checks above.
+
+## Shared-ingress rate limit release decision
+
+Render ingress may present proxy rather than client IP. No trusted ingress ranges or verified sanitization contract were established for this service. Do not enable unrestricted forwarded-header trust. Use an intentional shared fixed-window budget per auth endpoint and process: login 60, registration 20, forgot-password 10, reset-password 20 per minute; no queue. This is an availability/security compromise for the single-instance demo, not a per-client or per-account brute-force defense. Legitimate requests share capacity, and an attacker can still exhaust it until the next window; monitor 429s and replace with verified proxy-aware plus account-level/distributed throttling when appropriate. A shortened window reduces the duration of shared lockouts but does not eliminate them. Integration regression verifies that changing untrusted X-Forwarded-For values does not bypass the shared forgot-password limit. No production settings changed. CI and authenticated smoke testing pending.
