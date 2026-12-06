@@ -13,8 +13,35 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using Scalar.AspNetCore;
 using System.Text;
+using OpenTelemetry;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
+using System.Diagnostics;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Enable OTLP export only when a destination is configured (e.g. Render).
+if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+{
+    builder.Services.AddOpenTelemetry()
+        .ConfigureResource(resource => resource.AddService(
+            builder.Configuration["OTEL_SERVICE_NAME"] ?? "brightsmile-dental-api"))
+        .WithMetrics(metrics => metrics
+            .AddAspNetCoreInstrumentation()
+            .AddRuntimeInstrumentation()
+            .AddOtlpExporter())
+        .WithTracing(tracing => tracing
+            .AddAspNetCoreInstrumentation(options =>
+            {
+                // Do not export traces for authentication endpoints.
+                options.Filter = context =>
+                    !context.Request.Path.StartsWithSegments("/api/Auth");
+                options.RecordException = false;
+            })
+            .AddProcessor(new TelemetryPrivacyProcessor())
+            .AddOtlpExporter());
+}
 
 builder.Services.AddControllers(options => options.Filters.Add<ApiProblemMetadataFilter>());
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
@@ -277,3 +304,24 @@ app.Run();
 
 // Expose the entry point to the ASP.NET Core integration test host.
 public partial class Program { }
+
+// Keep route templates for diagnostics without exporting raw paths or client identifiers.
+internal sealed class TelemetryPrivacyProcessor : BaseProcessor<Activity>
+{
+    public override void OnEnd(Activity activity)
+    {
+        foreach (var key in new[]
+        {
+            "url.path", "url.query", "url.full", "http.target", "http.url",
+            "client.address", "network.peer.address", "net.peer.ip",
+            "http.client_ip", "user_agent.original", "http.user_agent"
+        })
+        {
+            activity.SetTag(key, null);
+        }
+
+        var route = activity.GetTagItem("http.route") as string;
+        var method = activity.GetTagItem("http.request.method") as string ?? "HTTP";
+        activity.DisplayName = string.IsNullOrWhiteSpace(route) ? method : $"{method} {route}";
+    }
+}
