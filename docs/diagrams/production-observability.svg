@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" role="img" aria-labelledby="title desc">
+<title id="title">BrightSmileDental production architecture and observability</title><desc id="desc">Angular on Netlify calls ASP.NET Core on Render over HTTPS. The API accesses Supabase PostgreSQL using EF Core and exports HTTP and runtime metrics plus request traces via OpenTelemetry to Grafana Cloud. Loki logging is planned, not active.</desc>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0 L8 4.5 L0 9" fill="none" stroke="#64748b" stroke-width="1.5"/></marker></defs>
+<rect width="640" height="480" rx="16" fill="#f8fafc"/>
+<g font-family="system-ui, sans-serif" text-anchor="middle" fill="#172033">
+<text x="320" y="31" font-size="19" font-weight="700">BrightSmileDental · Live architecture</text>
+<g fill="#fff" stroke="#94a3b8" stroke-width="1.5"><rect x="170" y="51" width="300" height="66" rx="10"/><rect x="170" y="156" width="300" height="78" rx="10"/><rect x="15" y="287" width="285" height="76" rx="10"/><rect x="340" y="287" width="285" height="76" rx="10"/></g>
+<g font-size="20" font-weight="650"><text x="320" y="78">Angular SPA</text><text x="320" y="184">ASP.NET Core API</text><text x="157.5" y="316">PostgreSQL</text><text x="482.5" y="316">Grafana Cloud</text></g>
+<g font-size="16" fill="#475569"><text x="320" y="100">Netlify · user interface</text><text x="320" y="208">Render · business logic</text><text x="157.5" y="341">Supabase · relational data</text><text x="482.5" y="341">Prometheus · Tempo</text></g>
+<g stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arrow)"><path d="M320 117 V156"/><path d="M245 234 V259 H157.5 V287"/><path d="M395 234 V259 H482.5 V287"/></g>
+<g font-size="14" fill="#475569"><text x="370" y="142">HTTPS</text><text x="156" y="251">EF Core / Npgsql</text><text x="487" y="251">OTLP / HTTPS</text></g>
+<rect x="340" y="386" width="285" height="65" rx="9" fill="#eaf5ee" stroke="#86b79a"/>
+<text x="482.5" y="411" font-size="16" font-weight="650" fill="#17643a">Verified in production</text><text x="482.5" y="433" font-size="14" fill="#17643a">HTTP metrics · request traces</text>
+<rect x="15" y="386" width="285" height="65" rx="9" fill="#fff" stroke="#cbd5e1" stroke-dasharray="5 4"/>
+<text x="157.5" y="411" font-size="16" font-weight="650">Next integration</text><text x="157.5" y="433" font-size="14" fill="#475569">Loki centralized logs</text>
+</g></svg>

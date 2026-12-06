@@ -51,6 +51,12 @@ Supabase PostgreSQL
 
 The API uses controller-based endpoints, dependency injection, request/response DTOs, EF Core persistence, and role/ownership checks. It is **not** presented as a full Clean Architecture implementation.
 
+### Production observability
+
+![BrightSmileDental production architecture and observability](docs/diagrams/production-observability.svg)
+
+The deployed API exports ASP.NET Core HTTP metrics, .NET runtime metrics and sanitized inbound request traces to Grafana Cloud through OpenTelemetry (OTLP over HTTPS). Prometheus-compatible metrics and Tempo request traces were verified on 6 December 2026. Loki log export is planned. Telemetry is enabled only when an OTLP endpoint is configured; credentials are stored in the hosting environment.
+
 ## Implemented features
 
 ### Authentication and account security
