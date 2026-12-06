@@ -14,6 +14,7 @@ using Microsoft.OpenApi;
 using Scalar.AspNetCore;
 using System.Text;
 using OpenTelemetry;
+using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -40,7 +41,13 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
                 options.RecordException = false;
             })
             .AddProcessor(new TelemetryPrivacyProcessor())
-            .AddOtlpExporter());
+            .AddOtlpExporter())
+        .WithLogging(logging => logging.AddOtlpExporter());
+
+    // Export only explicitly structured operational events, not arbitrary framework logs.
+    builder.Logging.AddFilter<OpenTelemetryLoggerProvider>(
+        (category, level) => category == "BrightSmileDEntal.Observability"
+            && level >= LogLevel.Information);
 }
 
 builder.Services.AddControllers(options => options.Filters.Add<ApiProblemMetadataFilter>());
@@ -272,6 +279,47 @@ app.Use(async (context, next) =>
     await next();
 });
 app.UseRouting();
+
+if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+{
+    var operationalLogger = app.Services.GetRequiredService<ILoggerFactory>()
+        .CreateLogger("BrightSmileDEntal.Observability");
+
+    app.Lifetime.ApplicationStarted.Register(() =>
+        operationalLogger.LogInformation("BrightSmileDental API started"));
+
+    app.Use(async (context, next) =>
+    {
+        var start = Stopwatch.GetTimestamp();
+        var route = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText
+            ?? "unmatched";
+        var failed = false;
+        try
+        {
+            await next();
+        }
+        catch
+        {
+            failed = true;
+            throw;
+        }
+        finally
+        {
+            var status = failed ? StatusCodes.Status500InternalServerError : context.Response.StatusCode;
+            // Successful recurring hosting probes are already covered by metrics and traces.
+            if (!context.Request.Path.StartsWithSegments("/health") || status >= 400)
+            {
+                var level = status >= 500 ? LogLevel.Error
+                    : status >= 400 ? LogLevel.Warning : LogLevel.Information;
+                operationalLogger.Log(level,
+                    "HTTP {Method} {Route} completed with {StatusCode} in {DurationMs} ms",
+                    context.Request.Method, route, status,
+                    Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2));
+            }
+        }
+    });
+}
+
 app.UseCors("AllowAngularApp");
 
 // Keep CORS headers on error responses; preserve existing non-empty error bodies.
